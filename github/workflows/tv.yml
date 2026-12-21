@@ -1,0 +1,216 @@
+name: Crear APK
+on: [push, workflow_dispatch]
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.7' }
+      - name: Escribir el proyecto
+        run: |
+          mkdir -p app/src/main/java/tv/casa
+          cat > settings.gradle <<'FIN'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          FIN
+          cat > app/build.gradle <<'FIN'
+          plugins { id 'com.android.application' version '8.5.2' }
+          android {
+            namespace 'tv.casa'
+            compileSdk 34
+            defaultConfig { applicationId 'tv.casa'; minSdk 26; targetSdk 34; versionCode 1; versionName '1.0' }
+          }
+          FIN
+          cat > app/src/main/AndroidManifest.xml <<'FIN'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-feature android:name="android.software.leanback" android:required="false"/>
+            <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
+            <queries>
+              <intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LEANBACK_LAUNCHER"/></intent>
+              <intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent>
+            </queries>
+            <application android:label="Inicio" android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen">
+              <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LEANBACK_LAUNCHER"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.HOME"/>
+                  <category android:name="android.intent.category.DEFAULT"/>
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          FIN
+          cat > app/src/main/java/tv/casa/MainActivity.java <<'FIN'
+          package tv.casa;
+
+          import android.app.*;
+          import android.content.*;
+          import android.content.pm.*;
+          import android.graphics.*;
+          import android.graphics.drawable.*;
+          import android.media.tv.*;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.provider.Settings;
+          import android.view.*;
+          import android.widget.*;
+          import java.util.*;
+
+          public class MainActivity extends Activity {
+            @Override protected void onCreate(Bundle b) { super.onCreate(b); }
+            @Override protected void onResume() { super.onResume(); dibujar(); }
+            @Override public void onBackPressed() { }
+
+            int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
+
+            void dibujar() {
+              LinearLayout raiz = new LinearLayout(this);
+              raiz.setOrientation(LinearLayout.VERTICAL);
+              raiz.setPadding(dp(48), dp(28), dp(48), dp(20));
+              raiz.setClipChildren(false);
+              raiz.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                  new int[]{0xFF101B3D, 0xFF35245C, 0xFF0B4650}));
+
+              TextClock hora = new TextClock(this);
+              hora.setFormat12Hour("h:mm");
+              hora.setFormat24Hour("H:mm");
+              hora.setTextSize(44);
+              hora.setTypeface(Typeface.create("sans-serif-thin", Typeface.NORMAL));
+              hora.setTextColor(Color.WHITE);
+              raiz.addView(hora);
+              raiz.addView(new Space(this), new LinearLayout.LayoutParams(1, 0, 1));
+
+              LinearLayout apps = fila(raiz);
+              app(apps, "Netflix", "com.netflix.ninja", "com.netflix.mediaclient");
+              app(apps, "Disney+", "com.disney.disneyplus");
+              app(apps, "HBO Max", "com.wbd.stream", "com.hbo.hbonow");
+              app(apps, "YouTube", "com.google.android.youtube.tv");
+              app(apps, "Crunchyroll", "com.crunchyroll.crunchyroid");
+              apps.getChildAt(0).requestFocus();
+
+              LinearLayout menu = fila(raiz);
+              boton(menu, "Todas las apps", v -> todas());
+              boton(menu, "Configuraci贸n", v -> abrir(new Intent(Settings.ACTION_SETTINGS)));
+
+              LinearLayout hdmi = fila(raiz);
+              TvInputManager tim = (TvInputManager) getSystemService(TV_INPUT_SERVICE);
+              if (tim != null) for (TvInputInfo e : tim.getTvInputList()) {
+                if (!e.isPassthroughInput()) continue;
+                boton(hdmi, e.loadLabel(this).toString(), v -> abrir(new Intent(Intent.ACTION_VIEW,
+                    TvContract.buildChannelUriForPassthroughInput(e.getId()))));
+              }
+              setContentView(raiz);
+              apps.getChildAt(0).requestFocus();
+            }
+
+            LinearLayout fila(LinearLayout raiz) {
+              LinearLayout f = new LinearLayout(this);
+              f.setGravity(Gravity.CENTER);
+              f.setClipChildren(false);
+              f.setPadding(0, dp(10), 0, dp(10));
+              raiz.addView(f, new LinearLayout.LayoutParams(-1, -2));
+              return f;
+            }
+
+            void foco(View v, int radio, int color) {
+              GradientDrawable normal = new GradientDrawable();
+              normal.setColor(color);
+              normal.setCornerRadius(dp(radio));
+              GradientDrawable activo = new GradientDrawable();
+              activo.setColor(color);
+              activo.setCornerRadius(dp(radio));
+              activo.setStroke(dp(3), Color.WHITE);
+              v.setBackground(normal);
+              v.setFocusable(true);
+              v.setOnFocusChangeListener((x, si) -> {
+                x.setBackground(si ? activo : normal);
+                x.animate().scaleX(si ? 1.1f : 1f).scaleY(si ? 1.1f : 1f).setDuration(150);
+              });
+            }
+
+            void app(LinearLayout f, String nombre, String... paquetes) {
+              PackageManager pm = getPackageManager();
+              Intent abrir = null;
+              Drawable img = null;
+              for (String p : paquetes) {
+                Intent i = pm.getLeanbackLaunchIntentForPackage(p);
+                if (i == null) i = pm.getLaunchIntentForPackage(p);
+                if (i == null) continue;
+                abrir = i;
+                try { img = pm.getApplicationBanner(p); } catch (Exception ex) { }
+                break;
+              }
+              FrameLayout t = new FrameLayout(this);
+              foco(t, 12, 0x33FFFFFF);
+              t.setClipToOutline(true);
+              if (img != null) {
+                ImageView iv = new ImageView(this);
+                iv.setImageDrawable(img);
+                iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                t.addView(iv);
+                t.setForegroundGravity(Gravity.FILL);
+              } else {
+                TextView tx = new TextView(this);
+                tx.setText(abrir == null ? nombre + "\n(instalar)" : nombre);
+                tx.setTextColor(Color.WHITE);
+                tx.setTextSize(17);
+                tx.setGravity(Gravity.CENTER);
+                t.addView(tx, -1, -1);
+              }
+              t.setPadding(dp(3), dp(3), dp(3), dp(3));
+              Intent destino = abrir != null ? abrir
+                  : new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + paquetes[0]));
+              t.setOnClickListener(v -> abrir(destino));
+              LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(92), 1);
+              lp.setMargins(dp(9), 0, dp(9), 0);
+              f.addView(t, lp);
+            }
+
+            void boton(LinearLayout f, String texto, View.OnClickListener c) {
+              TextView t = new TextView(this);
+              t.setText(texto);
+              t.setTextColor(Color.WHITE);
+              t.setTextSize(15);
+              foco(t, 24, 0x26FFFFFF);
+              t.setPadding(dp(22), dp(10), dp(22), dp(10));
+              t.setOnClickListener(c);
+              LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+              lp.setMargins(dp(8), 0, dp(8), 0);
+              f.addView(t, lp);
+            }
+
+            void todas() {
+              PackageManager pm = getPackageManager();
+              Map<String, Intent> lista = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+              for (String cat : new String[]{Intent.CATEGORY_LAUNCHER, Intent.CATEGORY_LEANBACK_LAUNCHER})
+                for (ResolveInfo r : pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(cat), 0))
+                  lista.put(r.loadLabel(pm).toString(), new Intent(Intent.ACTION_MAIN)
+                      .setClassName(r.activityInfo.packageName, r.activityInfo.name));
+              String[] nombres = lista.keySet().toArray(new String[0]);
+              new AlertDialog.Builder(this).setTitle("Todas las apps")
+                  .setItems(nombres, (d, n) -> abrir(lista.get(nombres[n]))).show();
+            }
+
+            void abrir(Intent i) {
+              try { startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); }
+              catch (Exception ex) { Toast.makeText(this, "Esta TV no pudo abrirlo", Toast.LENGTH_LONG).show(); }
+            }
+          }
+          FIN
+      - name: Compilar y publicar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gradle assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk tv.apk
+          gh release create "v${{ github.run_number }}" tv.apk --repo "${{ github.repository }}" --title "Launcher"
